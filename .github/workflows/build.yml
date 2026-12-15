@@ -1,0 +1,66 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: "Locate project (zip at repo root, URL-Overlay folder, or repo-root files)"
+        run: |
+          if [ -f "build.gradle" ]; then
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          elif [ -f "URL-Overlay/build.gradle" ]; then
+            echo "PROJECT_DIR=URL-Overlay" >> "$GITHUB_ENV"
+          else
+            ZIP_FILE=$(ls URL-Overlay*.zip 2>/dev/null | head -n1)
+            if [ -n "$ZIP_FILE" ]; then
+              unzip -q "$ZIP_FILE"
+              if [ -f "URL-Overlay/build.gradle" ]; then
+                echo "PROJECT_DIR=URL-Overlay" >> "$GITHUB_ENV"
+              else
+                echo "::error::Extracted $ZIP_FILE but URL-Overlay/build.gradle was not found."
+                exit 1
+              fi
+            else
+              echo "::error::No build.gradle, URL-Overlay/ folder, or URL-Overlay*.zip found in repo root."
+              exit 1
+            fi
+          fi
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Make wrapper executable
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: chmod +x ./gradlew
+
+      - name: Build
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: ./gradlew clean build --stacktrace 2>&1 | tee build-log.txt
+
+      - name: Validate JAR
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          JAR=build/libs/URL-Overlay-1.0.0.jar
+          ls -la build/libs
+          test -s "$JAR"
+          unzip -l "$JAR"
+          unzip -p "$JAR" fabric.mod.json
+          unzip -l "$JAR" | grep 'id/wandi/urloverlay/client/UrlOverlayClient.class'
+          unzip -p "$JAR" fabric.mod.json | grep '"id": "urloverlay"'
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: URL-Overlay-1.0.0
+          path: |
+            ${{ env.PROJECT_DIR }}/build/libs/URL-Overlay-1.0.0.jar
+            ${{ env.PROJECT_DIR }}/build-log.txt
+          if-no-files-found: warn
